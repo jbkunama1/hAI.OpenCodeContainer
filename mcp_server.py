@@ -88,25 +88,47 @@ class MCPHandler(BaseHTTPRequestHandler):
             ]
             return {"tools": tools}
         
-        elif method == 'echo':
-            # Simple echo tool
-            text = params.get('text', '')
-            return {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": f"Echo: {text}"
+            elif method == 'initialize':
+                # Initialize the MCP server
+                return {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {
+                        "tools": {
+                            "listChanged": True
+                        },
+                        "resources": {
+                            "subscribe": False,
+                            "read": False
+                        },
+                        "logging": {
+                            "subscribe": False
+                        }
+                    },
+                    "serverInfo": {
+                        "name": "OpenCode MCP Server",
+                        "version": "1.0.0"
                     }
-                ]
-            }
-        
-        else:
-            return {
-                "error": {
-                    "code": -32601,
-                    "message": f"Method not found: {method}"
                 }
-            }
+        
+            elif method == 'echo':
+                # Simple echo tool
+                text = params.get('text', '')
+                return {
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": f"Echo: {text}"
+                        }
+                    ]
+                }
+        
+            else:
+                return {
+                    "error": {
+                        "code": -32601,
+                        "message": f"Method not found: {method}"
+                    }
+                }
     
     def _handle_options(self):
         """Handle CORS OPTIONS requests"""
