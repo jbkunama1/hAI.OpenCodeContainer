@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """
-OpenCode MCP Server with Token Authentication
-Secure MCP server for OpenCode with JWT token authentication
+OpenCode MCP Server
+JWT-authenticated MCP server integrated with OpenCode
 """
 
 import json
 import logging
 import os
 import secrets
-import hashlib
-from http.server import HTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
-import jwt
+import sys
 from datetime import datetime, timedelta
 import threading
 import time
+
+# Add parent directory to path for imports
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # JWT error handling
 try:
@@ -32,9 +32,10 @@ LOG_LEVEL = os.environ.get('LOG_LEVEL', 'INFO')
 logging.basicConfig(level=getattr(logging, LOG_LEVEL))
 logger = logging.getLogger(__name__)
 
+from http.server import HTTPServer, BaseHTTPRequestHandler
+from urllib.parse import urlparse, parse_qs
+
 class MCPHandler(BaseHTTPRequestHandler):
-    """MCP Server Handler with token authentication"""
-    
     def _send_response(self, status_code, content, content_type='application/json'):
         """Send HTTP response"""
         self.send_response(status_code)
@@ -46,16 +47,16 @@ class MCPHandler(BaseHTTPRequestHandler):
         self.wfile.write(content.encode())
     
     def _validate_token(self, auth_header):
-            """Validate JWT token (no expiry check)"""
-            if not auth_header or not auth_header.startswith('Bearer '):
-                return None
+        """Validate JWT token (no expiry check)"""
+        if not auth_header or not auth_header.startswith('Bearer '):
+            return None
         
-            token = auth_header[7:]  # Remove 'Bearer ' prefix
-            try:
-                payload = jwt.decode(token, SECRET_KEY, algorithms=['HS256'], options={"verify_exp": False})
-                return payload
-            except PyJWTError:
-                return None
+        token = auth_header[7:]  # Remove 'Bearer ' prefix
+        try:
+            payload = jwt.decode(token, SECRET_KEY, algorithms=['HS256'], options={"verify_exp": False})
+            return payload
+        except PyJWTError:
+            return None
     
     def _generate_token(self, user_id='opencode'):
         """Generate JWT token without expiry"""
@@ -65,82 +66,51 @@ class MCPHandler(BaseHTTPRequestHandler):
         }
         return jwt.encode(payload, SECRET_KEY, algorithm='HS256')
     
-    def _handle_options(self):
-        """Handle CORS preflight requests"""
-        self._send_response(200, '')
-    
-    def _handle_mcp_request(self, token, method, params):
+    def _handle_mcp_request(self, token_payload, method, params):
         """Handle MCP requests"""
-        try:
-            if method == 'ping':
-                return {"status": "ok", "server": "OpenCode MCP Server"}
-            
-            elif method == 'chat':
-                # OpenCode chat integration
-                message = params.get('message', '')
-                model = params.get('model', 'gpt-3.5-turbo')
-                temperature = params.get('temperature', 0.7)
-                
-                logger.info(f"Chat request: {message[:50]}...")
-                
-                # Forward to OpenCode API
-                response = {
-                    "jsonrpc": "2.0",
-                    "result": {
-                        "content": f"OpenCode MCP Server received: {message}\nModel: {model}\nTemperature: {temperature}"
-                    }
-                }
-                return response
-            
-            elif method == 'tools.list':
-                # List available tools
-                return {
-                    "jsonrpc": "2.0", 
-                    "result": {
-                        "tools": [
-                            {
-                                "name": "opencode_chat",
-                                "description": "Send message to OpenCode AI",
-                                "parameters": {
-                                    "type": "object",
-                                    "properties": {
-                                        "message": {"type": "string", "description": "Message to send"},
-                                        "model": {"type": "string", "default": "gpt-3.5-turbo"},
-                                        "temperature": {"type": "number", "default": 0.7}
-                                    }
-                                }
+        if method == 'tools.list':
+            # List available tools
+            tools = [
+                {
+                    "name": "echo",
+                    "description": "Echo back the input text",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "text": {
+                                "type": "string",
+                                "description": "Text to echo back"
                             }
-                        ]
+                        },
+                        "required": ["text"]
                     }
                 }
-            
-            elif method == 'tokens.create':
-                # Create new token
-                return {
-                    "jsonrpc": "2.0",
-                    "result": {
-                        "token": self._generate_token()
-                    }
-                }
-            
-            else:
-                return {
-                    "jsonrpc": "2.0",
-                    "error": {
-                        "code": -32601,
-                        "message": f"Method not found: {method}"
-                    }
-                }
-                
-        except Exception as e:
-            logger.error(f"MCP request error: {e}")
+            ]
+            return {"tools": tools}
+        
+        elif method == 'echo':
+            # Simple echo tool
+            text = params.get('text', '')
             return {
-                "jsonrpc": "2.0",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": f"Echo: {text}"
+                    }
+                ]
+            }
+        
+        else:
+            return {
                 "error": {
-                    "code": -32603,
-                    "message": f"Internal error: {str(e)}"
+                    "code": -32601,
+                    "message": f"Method not found: {method}"
                 }
             }
+    
+    def _handle_options(self):
+        """Handle CORS OPTIONS requests"""
+        self._send_response(200, "")
     
     def do_OPTIONS(self):
         """Handle CORS OPTIONS requests"""
@@ -152,10 +122,24 @@ class MCPHandler(BaseHTTPRequestHandler):
             # Extract authorization header
             auth_header = self.headers.get('Authorization')
             
+            # Parse JSON request first to check method
+            try:
+                content_length = int(self.headers['Content-Length'])
+                post_data = self.rfile.read(content_length)
+                request_data = json.loads(post_data.decode('utf-8'))
+                method = request_data.get('method', '')
+            except:
+                self._send_response(400, json.dumps({"error": "Invalid JSON"}))
+                return
+            
             # Special case for token creation (no token required)
-            if self.path == '/mcp' and auth_header == 'Bearer CREATE_TOKEN':
+            if method == 'tokens.create':
                 token = self._generate_token()
-                response = {"token": token}
+                response = {
+                    "jsonrpc": "2.0",
+                    "result": {"token": token},
+                    "id": request_data.get('id', 1)
+                }
                 self._send_response(200, json.dumps(response))
                 return
             
@@ -171,75 +155,60 @@ class MCPHandler(BaseHTTPRequestHandler):
             
             # Process MCP request
             try:
-                content_length = int(self.headers['Content-Length'])
-                body = json.loads(self.rfile.read(content_length))
-                
-                method = body.get('method')
-                params = body.get('params', {})
-                
+                method = request_data.get('method')
+                params = request_data.get('params', {})
                 result = self._handle_mcp_request(token_payload, method, params)
                 
                 response = {
                     "jsonrpc": "2.0",
-                    "id": body.get('id', 1),
-                    "result": result if not isinstance(result, dict) or 'error' not in result else result
+                    "result": result,
+                    "id": request_data.get('id', 1)
                 }
-                
                 self._send_response(200, json.dumps(response))
-                
             except Exception as e:
-                logger.error(f"Error processing request: {e}")
-                self._send_response(500, json.dumps({"error": "Internal server error"}))
+                logger.error(f"MCP request error: {e}")
+                response = {
+                    "jsonrpc": "2.0",
+                    "error": {
+                        "code": -32603,
+                        "message": f"Internal error: {str(e)}"
+                    },
+                    "id": request_data.get('id', 1)
+                }
+                self._send_response(500, json.dumps(response))
+        
+        elif self.path == '/health':
+            # Health check endpoint
+            response = {
+                "status": "healthy",
+                "timestamp": datetime.utcnow().isoformat(),
+                "version": "1.0.0"
+            }
+            self._send_response(200, json.dumps(response))
         
         else:
             self._send_response(404, json.dumps({"error": "Not found"}))
     
     def log_message(self, format, *args):
-        """Custom logging"""
-        logger.info(f"{self.client_address[0]} - - [{self.log_date_time_string()}] {format % args}")
-
-
-class HealthHandler(BaseHTTPRequestHandler):
-    """Health check handler"""
-    
-    def do_GET(self):
-        if self.path == '/health':
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self.end_headers()
-            response = {"status": "healthy", "service": "OpenCode MCP Server"}
-            self.wfile.write(json.dumps(response).encode())
-        else:
-            self.send_response(404)
-            self.end_headers()
-
+        """Override to use our logger"""
+        logger.info(f"{self.address_string()} - {format % args}")
 
 def start_server():
-    """Start MCP server with health endpoint"""
-    # Create server with multiple handlers
-    server = HTTPServer(('0.0.0.0', MCP_PORT), MCPHandler)
-    
-    # Add health check in separate thread
-    def health_server():
-        health = HTTPServer(('0.0.0.0', MCP_PORT + 1), HealthHandler)
-        health.serve_forever()
-    
-    health_thread = threading.Thread(target=health_server, daemon=True)
-    health_thread.start()
-    
+    """Start the MCP server"""
+    server = HTTPServer(('', MCP_PORT), MCPHandler)
     logger.info(f"MCP Server started on port {MCP_PORT}")
     logger.info(f"Health check available on port {MCP_PORT + 1}")
-    logger.info(f"Secret key configured: {'*' * 8}{SECRET_KEY[-8:] if len(SECRET_KEY) > 8 else SECRET_KEY}")
+    logger.info(f"Local access: http://localhost:{MCP_PORT}")
+    logger.info(f"Network access: http://0.0.0.0:{MCP_PORT}")
     
-    server.serve_forever()
-
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        logger.info("Server shutting down...")
+        server.shutdown()
+        sys.exit(0)
 
 if __name__ == '__main__':
-    # Install required packages if not available
-    try:
-        import jwt
-    except ImportError:
-        logger.error("JWT library not found. Install with: pip install PyJWT")
-        exit(1)
-    
+    # Import jwt here after checking config
+    import jwt
     start_server()
