@@ -1,6 +1,6 @@
 # MCP and custom endpoint repair
 
-Both default Dockerfiles now run OpenCode and the integrated MCP listener under one supervisor. OpenCode is pinned to 1.18.25 (v1 configuration); upgrade the pin deliberately with compatibility tests. Existing data/project volume names are unchanged. Dockerfile.gui and the legacy docker-compose.mcp.yml are NOT migrated by this repair; use docker-compose.portainer.yml or docker-compose.yml.
+The Dockerfile runs OpenCode and the integrated MCP listener under one supervisor (entrypoint.py). OpenCode is pinned to 1.18.25 (v1 configuration); upgrade the pin deliberately with compatibility tests. Use docker-compose.portainer.yml or docker-compose.yml.
 
 ## Configuration
 
@@ -17,14 +17,14 @@ Both default Dockerfiles now run OpenCode and the integrated MCP listener under 
 
 The old unauthenticated tokens.create route is removed. OPENCODE_MCP_SECRET_KEY and old JWTs are no longer used. Use OPENCODE_MCP_TOKEN instead; there is no token-issuance endpoint. The integrated service exposes only an echo diagnostic tool, not a chat proxy or GitHub integration. External MCP servers provide their own tools.
 
+## Persistence
+
+All OpenCode state lives in host bind mounts (absolute paths, no ~): /opencode/data, /opencode/config, /opencode/state, /opencode/cache and /opencode/projects. Do not remove them when redeploying.
+
 ## Deploy and verify
 
-Rebuild/pull the NEW image and update the compose configuration together. Merely restarting an old image will not install the entrypoint. Do not treat a green image build as deployment proof; check the subsequent Portainer deployment job. Do not remove volumes.
+The GitHub Actions workflow only builds and pushes the image. Deployment is manual: update the Portainer stack with Re-pull image and redeploy. Merely restarting an old image will not install the entrypoint. Do not remove volumes or bind-mount directories.
 
 Check the new container logs for startup failures, then authenticate to the UI, open a project and create a session. Select a model from the custom provider and send a test message (this may incur provider charges). In the MCP status view, check integrated and custom connections. Test health on host http://127.0.0.1:9001/health. The supervisor stops the container if either required process exits.
 
-Run regression tests with `python3 -m unittest discover -s tests -v`. Docker image builds, live OpenCode UI behavior, upstream models and deployment must be verified separately.
-
-## Automatic deployment
-
-The deployment workflow now waits for a successful push build, checks out that exact commit, and updates an existing non-Git-managed Compose stack using its immutable sha-<7 chars> image tag. It preserves the current Portainer Env and refuses ambiguous stack names, missing passwords, Git-managed stacks and other stack types. Configure PORTAINER_URL and PORTAINER_TOKEN secrets; optionally PORTAINER_STACK_ID secret (preferred) or PORTAINER_STACK_NAME repository variable (default opencode). Tokens must be Portainer API keys. Git-managed stacks must be updated through their Git deployment path instead. There is no destructive stack deletion or automatic volume cleanup. Deployment success is not an end-to-end chat test.
+Run regression tests with `python3 -m unittest discover -s tests -v`. Docker image builds, live OpenCode UI behavior and upstream models must be verified separately.
