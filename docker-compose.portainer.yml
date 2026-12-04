@@ -4,6 +4,7 @@ services:
     container_name: opencode
     restart: unless-stopped
     init: true
+    stop_grace_period: 30s
     command: ["opencode", "web", "--port", "8076", "--hostname", "0.0.0.0"]
     ports:
       - "${OPENCODE_PORT:-8076}:8076"
@@ -23,8 +24,11 @@ services:
       CUSTOM_MCP_TOKEN: ${CUSTOM_MCP_TOKEN:-}
       OPENCODE_MCP_TOKEN: ${OPENCODE_MCP_TOKEN:-}
     volumes:
-      - opencode_data:/root/.local/share/opencode
-      - opencode_projects:/workspace
+      - ${OPENCODE_DATA_DIR:-/opencode/data}:/root/.local/share/opencode
+      - ${OPENCODE_CONFIG_DIR:-/opencode/config}:/root/.config/opencode
+      - ${OPENCODE_STATE_DIR:-/opencode/state}:/root/.local/state/opencode
+      - ${OPENCODE_CACHE_DIR:-/opencode/cache}:/root/.cache/opencode
+      - ${OPENCODE_PROJECTS_DIR:-/opencode/projects}:/workspace
     working_dir: /workspace
     networks:
       - highfishNetwork
@@ -32,7 +36,3 @@ services:
 networks:
   highfishNetwork:
     external: true
-
-volumes:
-  opencode_data:
-  opencode_projects:
