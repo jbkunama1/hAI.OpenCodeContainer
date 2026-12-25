@@ -1,8 +1,10 @@
 FROM node:22-bookworm-slim
-ARG OPENCODE_VERSION=1.18.25
+ARG OPENCODE_VERSION=2.6.7
 RUN apt-get update && apt-get install -y --no-install-recommends python3 git curl bash ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-RUN npm install -g opencode-ai@${OPENCODE_VERSION}
+RUN npm install -g @opencode/cli@${OPENCODE_VERSION} \
+    && opencode --version \
+    && opencode web --help >/dev/null
 RUN printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/xdg-open && chmod +x /usr/local/bin/xdg-open
 COPY mcp_server.py entrypoint.py /app/
 RUN python3 -m py_compile /app/mcp_server.py /app/entrypoint.py \
